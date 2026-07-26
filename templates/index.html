@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Travel Assistant</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { user-select: none; -webkit-user-select: none; overflow: hidden; touch-action: none; }
+        .leaflet-control-attribution { display: none !important; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 20px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .recording { background-color: #ef4444 !important; animation: pulse-red 1.5s infinite; transform: scale(0.95); }
+    </style>
+</head>
+<body class="bg-gray-200 h-screen flex justify-center items-center font-sans">
+
+    <div class="bg-black w-full max-w-md h-full sm:h-[850px] sm:rounded-[40px] sm:border-[8px] sm:border-gray-800 shadow-2xl relative overflow-hidden flex flex-col">
+
+        <div id="map" class="absolute inset-0 z-0"></div>
+
+        <div id="bottom-sheet" class="absolute bottom-0 w-full bg-white rounded-t-3xl shadow-[0_-10px_40px_rgba(0,0,0,0.15)] flex flex-col transition-colors duration-500 z-20" style="height: 50vh; transition: height 0.3s ease, background-color 0.3s ease;">
+
+            <div id="drag-handle" class="w-full pt-3 pb-2 flex justify-center cursor-grab touch-none">
+                <div class="w-16 h-1.5 bg-gray-300 rounded-full"></div>
+            </div>
+
+            <div id="chat-history" class="flex-1 overflow-y-auto px-5 pb-3 space-y-4 no-scrollbar cursor-grab">
+                <div class="flex flex-col items-start mt-1">
+                    <div class="theme-ai-bubble bg-blue-50 border border-blue-100 rounded-2xl rounded-tl-none p-4 max-w-[85%] shadow-sm transition-colors">
+                        <p class="theme-text text-xl font-bold text-gray-800 leading-snug">Hello! Where would you like to go?</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-5 pb-8 pt-2 border-t border-transparent" id="controls-area">
+
+                <div id="typing-area" class="hidden w-full mb-4 flex gap-2">
+                    <input type="text" id="keyboard-input" placeholder="Enter command..." class="flex-1 bg-gray-100 border border-gray-200 rounded-xl px-4 py-3 text-lg font-bold focus:outline-none focus:border-black">
+                    <button onclick="submitTypedCommand()" class="bg-black text-white rounded-xl px-6 active:bg-gray-800">
+                        <i class="fa-solid fa-paper-plane text-xl"></i>
+                    </button>
+                </div>
+
+                <div id="quick-buttons-container" class="flex gap-3 overflow-x-auto pb-2 mb-2 snap-x no-scrollbar cursor-grab active:cursor-grabbing">
+                </div>
+
+                <div class="flex justify-between items-center px-2 mt-2">
+                    <button onclick="toggleKeyboard()" class="theme-icon-btn w-14 h-14 bg-gray-100 rounded-full flex items-center justify-center active:bg-gray-300 shadow-sm transition-colors">
+                        <i id="keyboard-icon" class="theme-icon fa-solid fa-keyboard text-xl text-gray-600"></i>
+                    </button>
+
+                    <div class="flex flex-col items-center touch-none">
+                        <button id="speak-btn" class="w-24 h-24 bg-black rounded-full flex items-center justify-center shadow-2xl transition-all">
+                            <i class="fa-solid fa-microphone text-4xl text-white"></i>
+                        </button>
+                        <p id="status-text" class="theme-text text-gray-500 font-bold text-sm mt-2">Hold to Speak</p>
+                    </div>
+
+                    <button onclick="toggleSettingsPanel()" class="theme-icon-btn w-14 h-14 bg-gray-100 rounded-full flex items-center justify-center active:bg-gray-300 shadow-sm transition-colors">
+                        <i class="theme-icon fa-solid fa-gear text-xl text-gray-600"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="settings-panel" class="absolute inset-0 bg-black/50 z-30 hidden flex-col justify-end">
+            <div class="bg-white w-full rounded-t-3xl p-6 shadow-2xl transform translate-y-0 transition-transform">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">Settings</h2>
+                    <button onclick="toggleSettingsPanel()" class="w-10 h-10 bg-gray-200 rounded-full flex justify-center items-center">
+                        <i class="fa-solid fa-xmark text-xl text-gray-700"></i>
+                    </button>
+                </div>
+                <div class="mb-5">
+                    <label class="block text-gray-700 font-bold mb-2">Voice Speed</label>
+                    <select id="setting-speed" onchange="manualSettingChange()" class="w-full bg-gray-100 border border-gray-300 text-gray-900 text-lg rounded-xl focus:ring-blue-500 focus:border-blue-500 block p-3">
+                        <option value="slow">Slow</option>
+                        <option value="normal" selected>Normal</option>
+                        <option value="fast">Fast</option>
+                    </select>
+                </div>
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-bold mb-2">Display Theme</label>
+                    <select id="setting-theme" onchange="manualSettingChange()" class="w-full bg-gray-100 border border-gray-300 text-gray-900 text-lg rounded-xl focus:ring-blue-500 focus:border-blue-500 block p-3">
+                        <option value="light" selected>Light Mode</option>
+                        <option value="dark">High Contrast (Dark)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let chatContextHistory = [];
+        let currentAudioPlayer = null;
+        let globalVoiceSpeed = 1.0;
+
+        // =====================================
+        // 滑窗快捷键系统 (新增删除拦截)
+        // =====================================
+        let customButtons = JSON.parse(localStorage.getItem('myQuickButtons')) || [
+            { label: 'Library', command: 'Library' },
+            { label: 'Hospital', command: 'Hospital' }
+        ];
+
+        function renderQuickButtons() {
+            const container = document.getElementById('quick-buttons-container');
+            container.innerHTML = '';
+            customButtons.forEach((btn) => {
+                const btnEl = document.createElement('button');
+                btnEl.className = "theme-btn flex-shrink-0 w-32 bg-gray-100 active:bg-gray-300 rounded-xl py-3 text-lg font-bold text-gray-800 shadow-sm border border-gray-200/50 transition-colors snap-center";
+                btnEl.innerText = btn.label;
+                btnEl.onclick = () => sendUserMessage(btn.command);
+                btnEl.oncontextmenu = (e) => {
+                    e.preventDefault();
+                    if(confirm(`Delete shortcut for "${btn.label}"?`)) {
+                        customButtons = customButtons.filter(b => b.label !== btn.label);
+                        localStorage.setItem('myQuickButtons', JSON.stringify(customButtons));
+                        renderQuickButtons();
+                    }
+                };
+                container.appendChild(btnEl);
+            });
+            const addBtn = document.createElement('button');
+            addBtn.className = "flex-shrink-0 w-20 bg-blue-100 active:bg-blue-300 rounded-xl py-3 text-2xl font-bold text-blue-600 shadow-sm border border-blue-200/50 transition-colors snap-center flex justify-center items-center";
+            addBtn.innerHTML = '<i class="fa-solid fa-plus"></i>';
+            addBtn.onclick = () => {
+                const newLabel = prompt("Enter a new quick destination:");
+                if(newLabel && newLabel.trim()!==""){
+                    customButtons.push({label: newLabel.trim(), command: newLabel.trim()});
+                    localStorage.setItem('myQuickButtons', JSON.stringify(customButtons));
+                    renderQuickButtons();
+                }
+            };
+            container.appendChild(addBtn);
+            applyAppSetting('theme', document.getElementById('setting-theme').value);
+        }
+        renderQuickButtons();
+
+        // 鼠标拖拽横向滑窗
+        const quickBtnsContainer = document.getElementById('quick-buttons-container');
+        let isDownBtn = false, startXBtn, scrollLeftBtn;
+        quickBtnsContainer.addEventListener('mousedown', (e) => { isDownBtn = true; startXBtn = e.pageX - quickBtnsContainer.offsetLeft; scrollLeftBtn = quickBtnsContainer.scrollLeft; quickBtnsContainer.style.cursor = 'grabbing'; });
+        quickBtnsContainer.addEventListener('mouseleave', () => { isDownBtn = false; quickBtnsContainer.style.cursor = 'grab'; });
+        quickBtnsContainer.addEventListener('mouseup', () => { isDownBtn = false; quickBtnsContainer.style.cursor = 'grab'; });
+        quickBtnsContainer.addEventListener('mousemove', (e) => {
+            if (!isDownBtn) return; e.preventDefault();
+            quickBtnsContainer.scrollLeft = scrollLeftBtn - ((e.pageX - quickBtnsContainer.offsetLeft - startXBtn) * 2);
+        });
+
+        // =====================================
+        // 设置面板逻辑
+        // =====================================
+        function toggleSettingsPanel() {
+            const panel = document.getElementById('settings-panel');
+            panel.classList.toggle('hidden'); panel.classList.toggle('flex');
+        }
+        function manualSettingChange() {
+            applyAppSetting('voice_speed', document.getElementById('setting-speed').value);
+            applyAppSetting('theme', document.getElementById('setting-theme').value);
+        }
+        function applyAppSetting(key, value) {
+            if (key === 'voice_speed') {
+                if (value === 'slow') globalVoiceSpeed = 0.8;
+                else if (value === 'fast') globalVoiceSpeed = 1.25;
+                else globalVoiceSpeed = 1.0;
+                document.getElementById('setting-speed').value = value;
+            } else if (key === 'theme') {
+                const sheet = document.getElementById('bottom-sheet');
+                const aiBubbles = document.querySelectorAll('.theme-ai-bubble');
+                const texts = document.querySelectorAll('.theme-text');
+                const btns = document.querySelectorAll('.theme-btn');
+                const icons = document.querySelectorAll('.theme-icon');
+                const iconBtns = document.querySelectorAll('.theme-icon-btn');
+                if (value === 'dark') {
+                    sheet.classList.replace('bg-white', 'bg-gray-900');
+                    aiBubbles.forEach(b => { b.classList.remove('bg-blue-50','border-blue-100'); b.classList.add('bg-gray-800','border-gray-700'); });
+                    texts.forEach(t => { t.classList.remove('text-gray-800','text-gray-500'); t.classList.add('text-yellow-400'); });
+                    btns.forEach(b => { b.classList.replace('bg-gray-100','bg-gray-800'); b.classList.replace('text-gray-800','text-yellow-400'); b.classList.replace('border-gray-200/50','border-gray-700'); });
+                    iconBtns.forEach(b => { b.classList.replace('bg-gray-100','bg-gray-800'); });
+                    icons.forEach(i => { i.classList.replace('text-gray-600','text-yellow-400'); });
+                } else {
+                    sheet.classList.replace('bg-gray-900', 'bg-white');
+                    aiBubbles.forEach(b => { b.classList.add('bg-blue-50','border-blue-100'); b.classList.remove('bg-gray-800','border-gray-700'); });
+                    texts.forEach(t => { t.classList.add('text-gray-800'); t.classList.remove('text-yellow-400'); });
+                    btns.forEach(b => { b.classList.replace('bg-gray-800','bg-gray-100'); b.classList.replace('text-yellow-400','text-gray-800'); b.classList.replace('border-gray-700','border-gray-200/50'); });
+                    iconBtns.forEach(b => { b.classList.replace('bg-gray-800','bg-gray-100'); });
+                    icons.forEach(i => { i.classList.replace('text-yellow-400','text-gray-600'); });
+                }
+                document.getElementById('setting-theme').value = value;
+            }
+        }
+
+        function playBackendAudio(base64AudioData) {
+            if (!base64AudioData) return;
+            if (currentAudioPlayer) { currentAudioPlayer.pause(); currentAudioPlayer.currentTime = 0; }
+            currentAudioPlayer = new Audio("data:audio/mp3;base64," + base64AudioData);
+            currentAudioPlayer.playbackRate = globalVoiceSpeed;
+            currentAudioPlayer.play().catch(e => console.log(e));
+        }
+
+        // =====================================
+        // 地图初始化与实时 GPS 箭头
+        // =====================================
+        var map = L.map('map', { zoomControl: false }).setView([55.8715, -4.2887], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+        var currentRouteLine = null;
+
+        const userIcon = L.divIcon({
+            html: '<div id="user-arrow" style="transform: rotate(0deg); transition: transform 0.3s ease; display: flex; justify-content: center; align-items: center; width: 100%; height: 100%;"><i class="fa-solid fa-location-arrow text-blue-600 text-3xl drop-shadow-lg" style="transform: rotate(-45deg);"></i></div>',
+            className: '', iconSize: [30, 30], iconAnchor: [15, 15]
+        });
+        var userMarker = L.marker([55.8715, -4.2887], {icon: userIcon, zIndexOffset: 1000}).addTo(map);
+
+        let userLastLat = 55.8715, userLastLng = -4.2887;
+        if (navigator.geolocation) {
+            navigator.geolocation.watchPosition((pos) => {
+                const lat = pos.coords.latitude; const lng = pos.coords.longitude;
+                userMarker.setLatLng([lat, lng]);
+                let heading = 0;
+                if (pos.coords.heading !== null && !isNaN(pos.coords.heading)) {
+                    heading = pos.coords.heading;
+                } else {
+                    const dLat = lat - userLastLat, dLng = lng - userLastLng;
+                    if (Math.abs(dLat) > 0.00005 || Math.abs(dLng) > 0.00005) heading = Math.atan2(dLng, dLat) * 180 / Math.PI;
+                }
+                const arrow = document.getElementById('user-arrow');
+                if(arrow) arrow.style.transform = `rotate(${heading}deg)`;
+                userLastLat = lat; userLastLng = lng;
+            }, (err) => console.log(err), { enableHighAccuracy: true, maximumAge: 2000, timeout: 5000 });
+        }
+
+        // =====================================
+        // UI 交互 (拖拽与打字)
+        // =====================================
+        function refreshMap() { setTimeout(() => map.invalidateSize(), 300); }
+        const sheet = document.getElementById('bottom-sheet');
+        const dragHandle = document.getElementById('drag-handle');
+        let isDraggingSheet = false, startYSheet, startHeightSheet;
+
+        dragHandle.addEventListener('pointerdown', (e) => { isDraggingSheet = true; startYSheet = e.clientY; startHeightSheet = sheet.getBoundingClientRect().height; dragHandle.setPointerCapture(e.pointerId); });
+        dragHandle.addEventListener('pointermove', (e) => {
+            if (!isDraggingSheet) return;
+            let newHeight = startHeightSheet + (startYSheet - e.clientY);
+            if(newHeight < window.innerHeight * 0.2) newHeight = window.innerHeight * 0.2;
+            if(newHeight > window.innerHeight * 0.85) newHeight = window.innerHeight * 0.85;
+            sheet.style.height = `${newHeight}px`; refreshMap();
+        });
+        dragHandle.addEventListener('pointerup', (e) => { isDraggingSheet = false; dragHandle.releasePointerCapture(e.pointerId); refreshMap(); });
+
+        const chatHistory = document.getElementById('chat-history');
+        let isDownChat = false, startYChat, scrollTopChat;
+        chatHistory.addEventListener('mousedown', (e) => { isDownChat = true; startYChat = e.pageY - chatHistory.offsetTop; scrollTopChat = chatHistory.scrollTop; chatHistory.style.cursor = 'grabbing'; });
+        chatHistory.addEventListener('mouseleave', () => { isDownChat = false; chatHistory.style.cursor = 'grab'; });
+        chatHistory.addEventListener('mouseup', () => { isDownChat = false; chatHistory.style.cursor = 'grab'; });
+        chatHistory.addEventListener('mousemove', (e) => { if (!isDownChat) return; e.preventDefault(); chatHistory.scrollTop = scrollTopChat - (e.pageY - chatHistory.offsetTop - startYChat); });
+
+        function appendMessage(sender, text) {
+            const wrapper = document.createElement('div');
+            wrapper.className = `flex flex-col mt-2 ${sender === 'user' ? 'items-end' : 'items-start'}`;
+            let currentTheme = document.getElementById('setting-theme').value;
+            let bubbleStyle = sender === 'user' ? 'bg-black text-white rounded-tr-none' : (currentTheme === 'dark' ? 'theme-ai-bubble bg-gray-800 border-gray-700 rounded-tl-none' : 'theme-ai-bubble bg-blue-50 border-blue-100 rounded-tl-none');
+            let textStyle = sender === 'user' ? 'text-white' : (currentTheme === 'dark' ? 'theme-text text-yellow-400' : 'theme-text text-gray-800');
+            let iconHtml = sender === 'user' ? '' : '<i class="fa-solid fa-robot text-blue-500 mb-1"></i> ';
+            wrapper.innerHTML = `<div class="${bubbleStyle} rounded-2xl p-4 max-w-[85%] shadow-sm transition-colors border"><p class="${textStyle} text-xl font-bold leading-snug">${iconHtml}${text}</p></div>`;
+            chatHistory.appendChild(wrapper); chatHistory.scrollTop = chatHistory.scrollHeight;
+            chatContextHistory.push({ role: sender, text: text });
+        }
+
+        const typingArea = document.getElementById('typing-area'), keyboardIcon = document.getElementById('keyboard-icon'), keyboardInput = document.getElementById('keyboard-input');
+        function toggleKeyboard() {
+            if (typingArea.classList.contains('hidden')) {
+                typingArea.classList.remove('hidden'); document.getElementById('quick-buttons-container').classList.add('hidden');
+                keyboardIcon.classList.replace('fa-keyboard', 'fa-xmark'); sheet.style.height = '50vh'; refreshMap(); keyboardInput.focus();
+            } else {
+                typingArea.classList.add('hidden'); document.getElementById('quick-buttons-container').classList.remove('hidden');
+                keyboardIcon.classList.replace('fa-xmark', 'fa-keyboard');
+            }
+        }
+        function submitTypedCommand() { if (keyboardInput.value.trim()) { sendUserMessage(keyboardInput.value.trim()); keyboardInput.value = ''; toggleKeyboard(); } }
+
+        // =====================================
+        // 🚀 核心修复：完善的 PTT 录音 (包含 onend 延迟发送)
+        // =====================================
+        const speakBtn = document.getElementById('speak-btn');
+        const statusText = document.getElementById('status-text');
+        let recognition, finalTranscript = "", currentTranscript = "";
+
+        if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new SpeechRecognition();
+            recognition.lang = 'en-GB';
+            recognition.interimResults = true;
+            recognition.continuous = true;
+
+            recognition.onresult = function(event) {
+                let tempStr = "";
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
+                    else tempStr += event.results[i][0].transcript;
+                }
+                currentTranscript = (finalTranscript + tempStr).trim();
+
+                // 仅在非处理中状态更新文字
+                if(statusText.innerText !== "Processing...") {
+                    statusText.innerText = currentTranscript || "Listening...";
+                }
+            };
+
+            recognition.onerror = function() {
+                statusText.innerText = "Hold to Speak";
+                speakBtn.classList.remove('recording');
+            };
+
+            // 语音引擎彻底结束解析后才发送，完美防截断
+            recognition.onend = function() {
+                speakBtn.classList.remove('recording');
+                if (currentTranscript && currentTranscript !== "Listening..." && currentTranscript !== "Hold to Speak" && currentTranscript !== "Processing...") {
+                    sendUserMessage(currentTranscript);
+                } else {
+                    statusText.innerText = "Hold to Speak";
+                }
+                currentTranscript = "";
+                finalTranscript = "";
+            };
+        }
+
+        speakBtn.addEventListener('pointerdown', (e) => {
+            e.preventDefault(); speakBtn.setPointerCapture(e.pointerId);
+            if(currentAudioPlayer) { currentAudioPlayer.pause(); currentAudioPlayer.currentTime = 0; }
+            finalTranscript = ""; currentTranscript = "";
+            speakBtn.classList.add('recording'); statusText.innerText = "Listening...";
+            if(navigator.vibrate) navigator.vibrate(50);
+            if(recognition) recognition.start();
+        });
+
+        function stopRecording(e) {
+            speakBtn.releasePointerCapture(e.pointerId);
+            if(speakBtn.classList.contains('recording')) {
+                speakBtn.classList.remove('recording');
+                statusText.innerText = "Processing..."; // 提示用户正在处理最后半句
+                if(recognition) recognition.stop();
+            }
+        }
+        speakBtn.addEventListener('pointerup', stopRecording);
+        speakBtn.addEventListener('pointercancel', stopRecording);
+
+        // =====================================
+        // API 通信
+        // =====================================
+        async function sendUserMessage(text) {
+            if(navigator.vibrate) navigator.vibrate(50);
+            appendMessage('user', text);
+            statusText.innerText = "AI is thinking...";
+
+            try {
+                const lat = userLastLat; const lng = userLastLng;
+                map.setView([lat, lng], map.getZoom());
+
+                const response = await fetch('/api/navigate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ command: text, history: chatContextHistory, lat: lat, lng: lng })
+                });
+
+                const data = await response.json();
+                statusText.innerText = "Hold to Speak";
+
+                appendMessage('ai', data.reply);
+                playBackendAudio(data.audio);
+
+                if(data.settings) { for (const [key, value] of Object.entries(data.settings)) applyAppSetting(key, value); }
+
+                if(data.add_button) {
+                    customButtons.push({label: data.add_button, command: data.add_button});
+                    localStorage.setItem('myQuickButtons', JSON.stringify(customButtons));
+                    renderQuickButtons();
+                }
+                if(data.delete_button) {
+                    customButtons = customButtons.filter(btn => btn.label.toLowerCase() !== data.delete_button.toLowerCase());
+                    localStorage.setItem('myQuickButtons', JSON.stringify(customButtons));
+                    renderQuickButtons();
+                }
+
+                if(data.route_coords && data.route_coords.length > 0) {
+                    if (currentRouteLine) map.removeLayer(currentRouteLine);
+                    currentRouteLine = L.polyline(data.route_coords, {color: '#EF4444', weight: 8, opacity: 0.9}).addTo(map);
+                    map.fitBounds(currentRouteLine.getBounds(), { paddingTopLeft: [20, 20], paddingBottomRight: [20, window.innerHeight * 0.45] });
+                    sheet.style.height = '30vh';
+                    refreshMap();
+                }
+            } catch (error) {
+                statusText.innerText = "Hold to Speak";
+                appendMessage('ai', "Sorry, network connection failed.");
+            }
+        }
+    </script>
+</body>
+</html>
