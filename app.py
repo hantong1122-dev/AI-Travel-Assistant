@@ -18,15 +18,49 @@ CORS(app)
 
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
-# 🚀 永远使用最新版的 flash 模型
-model = genai.GenerativeModel('gemini-flash-latest')
-
-try:
-    search_model = genai.GenerativeModel('gemini-flash-latest', tools="google_search")
-except:
-    search_model = model
-
 gmaps = googlemaps.Client(key=os.getenv("GOOGLE_MAPS_API_KEY"))
+
+
+# ==========================================
+# 🚀 工业级瀑布流降级调用 (Fallback Logic)
+# ==========================================
+def safe_gemini_call(prompt_data, use_search_tool=False):
+    """
+    自动尝试多个版本的 Gemini 模型。
+    如果遇到 429 额度耗尽错误，自动无缝降级到更便宜/额度更大的模型。
+    """
+    models_to_try = [
+        'gemini-flash-latest',  # 默认分配最新 3.6 版本
+        'gemini-3.5-flash',  # 你的截图中支持的 3.5 版本
+        'gemini-3.1-flash-lite',  # 最轻量级，免费额度巨大
+        'gemini-3-flash-preview',
+        'gemini-2.5-flash'
+    ]
+
+    for model_name in models_to_try:
+        try:
+            print(f"[INFO] Routing request to: {model_name} (Search: {use_search_tool})")
+
+            # 动态实例化模型
+            if use_search_tool:
+                try:
+                    temp_model = genai.GenerativeModel(model_name, tools="google_search")
+                except Exception:
+                    # 如果某些老模型不支持搜索工具，退回到普通模式
+                    temp_model = genai.GenerativeModel(model_name)
+            else:
+                temp_model = genai.GenerativeModel(model_name)
+
+            # 生成内容
+            response = temp_model.generate_content(prompt_data)
+            return response
+
+        except Exception as e:
+            print(f"[WARN] Model {model_name} failed with error: {e}")
+            continue  # 报错后继续循环，尝试下一个模型
+
+    # 如果列表里所有模型都报错了
+    raise Exception("All Gemini fallback models exhausted due to rate limits or errors.")
 
 
 def clean_text(text):
@@ -67,16 +101,18 @@ def navigate():
 
     try:
         # ==========================================
-        # 原生音频流解析
+        # 原生音频流解析 (STT)
         # ==========================================
         if audio_base64:
-            print("[INFO] Processing raw audio via Gemini Flash Latest...")
+            print("[INFO] Processing raw audio via Gemini...")
             audio_bytes = base64.b64decode(audio_base64)
             audio_blob = {
                 "mime_type": mime_type,
                 "data": audio_bytes
             }
-            stt_response = model.generate_content([
+
+            # 调用封装好的 fallback 函数
+            stt_response = safe_gemini_call([
                 "Transcribe this audio exactly as spoken. Output ONLY the text. If there is no human speech, output EXACTLY 'NO_SPEECH'.",
                 audio_blob
             ])
@@ -113,7 +149,9 @@ def navigate():
             "wheelchair_mentioned": true or false
         }}
         """
-        raw_response = model.generate_content(agent_prompt).text.strip()
+
+        # 调用封装好的 fallback 函数
+        raw_response = safe_gemini_call(agent_prompt).text.strip()
 
         match = re.search(r'\{.*\}', raw_response, re.DOTALL)
         if match:
@@ -151,9 +189,13 @@ def navigate():
         if not search_query:
             search_prompt = f"CRITICAL CONTEXT: User is at GPS ({user_lat}, {user_lng}) in Glasgow. Do NOT ask where they are.\nUser asks: {user_command}\nHistory: {chat_context}\nAnswer friendly and concisely. DO NOT use markdown like asterisks (*)."
             try:
-                chat_reply = search_model.generate_content(search_prompt).text.strip()
+                # 开启联网工具调用
+                chat_reply = safe_gemini_call(search_prompt, use_search_tool=True).text.strip()
             except Exception:
-                chat_reply = model.generate_content(search_prompt).text.strip()
+                err_reply = "I'm having a little trouble thinking right now. Could you ask again?"
+                return jsonify({"success": False, "settings": settings_to_apply, "reply": err_reply,
+                                "transcribed_text": user_command, "audio": generate_audio_base64(err_reply)})
+
             clean_reply = clean_text(chat_reply)
             return jsonify({"success": False, "settings": settings_to_apply, "reply": clean_reply,
                             "transcribed_text": user_command, "audio": generate_audio_base64(clean_reply)})
@@ -240,7 +282,9 @@ def navigate():
         4. CRITICAL: If 'Route contains STAIRS' is True or 'Wheelchair Accessible' is No, AND wheelchair is mentioned, warn them strongly.
         5. Keep it conversational, encouraging, and under 4 sentences.
         """
-        final_reply = model.generate_content(answer_prompt).text.strip()
+
+        # 调用封装好的 fallback 函数
+        final_reply = safe_gemini_call(answer_prompt).text.strip()
         final_reply = clean_text(final_reply)
 
         return jsonify({
@@ -253,8 +297,8 @@ def navigate():
         })
 
     except Exception as e:
-        print(f"[ERROR] {str(e)}")
-        err = "I encountered an error. Please try again."
+        print(f"[ERROR] Fatal API exhaustion or other error: {str(e)}")
+        err = "I am currently overloaded with requests. Please try again in a few moments."
         return jsonify({"success": False, "reply": err, "audio": generate_audio_base64(err)})
 
 
