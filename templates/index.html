@@ -104,9 +104,6 @@
         let currentAudioPlayer = null;
         let globalVoiceSpeed = 1.0;
 
-        // =====================================
-        // 滑窗快捷键系统 (新增删除拦截)
-        // =====================================
         let customButtons = JSON.parse(localStorage.getItem('myQuickButtons')) || [
             { label: 'Library', command: 'Library' },
             { label: 'Hospital', command: 'Hospital' }
@@ -119,7 +116,7 @@
                 const btnEl = document.createElement('button');
                 btnEl.className = "theme-btn flex-shrink-0 w-32 bg-gray-100 active:bg-gray-300 rounded-xl py-3 text-lg font-bold text-gray-800 shadow-sm border border-gray-200/50 transition-colors snap-center";
                 btnEl.innerText = btn.label;
-                btnEl.onclick = () => sendUserMessage(btn.command);
+                btnEl.onclick = () => submitTextCommand(btn.command);
                 btnEl.oncontextmenu = (e) => {
                     e.preventDefault();
                     if(confirm(`Delete shortcut for "${btn.label}"?`)) {
@@ -146,7 +143,6 @@
         }
         renderQuickButtons();
 
-        // 鼠标拖拽横向滑窗
         const quickBtnsContainer = document.getElementById('quick-buttons-container');
         let isDownBtn = false, startXBtn, scrollLeftBtn;
         quickBtnsContainer.addEventListener('mousedown', (e) => { isDownBtn = true; startXBtn = e.pageX - quickBtnsContainer.offsetLeft; scrollLeftBtn = quickBtnsContainer.scrollLeft; quickBtnsContainer.style.cursor = 'grabbing'; });
@@ -157,9 +153,6 @@
             quickBtnsContainer.scrollLeft = scrollLeftBtn - ((e.pageX - quickBtnsContainer.offsetLeft - startXBtn) * 2);
         });
 
-        // =====================================
-        // 设置面板逻辑
-        // =====================================
         function toggleSettingsPanel() {
             const panel = document.getElementById('settings-panel');
             panel.classList.toggle('hidden'); panel.classList.toggle('flex');
@@ -208,9 +201,6 @@
             currentAudioPlayer.play().catch(e => console.log(e));
         }
 
-        // =====================================
-        // 地图初始化与实时 GPS 箭头
-        // =====================================
         var map = L.map('map', { zoomControl: false }).setView([55.8715, -4.2887], 15);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
         var currentRouteLine = null;
@@ -239,9 +229,6 @@
             }, (err) => console.log(err), { enableHighAccuracy: true, maximumAge: 2000, timeout: 5000 });
         }
 
-        // =====================================
-        // UI 交互 (拖拽与打字)
-        // =====================================
         function refreshMap() { setTimeout(() => map.invalidateSize(), 300); }
         const sheet = document.getElementById('bottom-sheet');
         const dragHandle = document.getElementById('drag-handle');
@@ -264,16 +251,39 @@
         chatHistory.addEventListener('mouseup', () => { isDownChat = false; chatHistory.style.cursor = 'grab'; });
         chatHistory.addEventListener('mousemove', (e) => { if (!isDownChat) return; e.preventDefault(); chatHistory.scrollTop = scrollTopChat - (e.pageY - chatHistory.offsetTop - startYChat); });
 
+        // 🚀 核心修改：去掉了 AI 对话气泡里的小机器人图标
         function appendMessage(sender, text) {
             const wrapper = document.createElement('div');
             wrapper.className = `flex flex-col mt-2 ${sender === 'user' ? 'items-end' : 'items-start'}`;
             let currentTheme = document.getElementById('setting-theme').value;
             let bubbleStyle = sender === 'user' ? 'bg-black text-white rounded-tr-none' : (currentTheme === 'dark' ? 'theme-ai-bubble bg-gray-800 border-gray-700 rounded-tl-none' : 'theme-ai-bubble bg-blue-50 border-blue-100 rounded-tl-none');
             let textStyle = sender === 'user' ? 'text-white' : (currentTheme === 'dark' ? 'theme-text text-yellow-400' : 'theme-text text-gray-800');
-            let iconHtml = sender === 'user' ? '' : '<i class="fa-solid fa-robot text-blue-500 mb-1"></i> ';
-            wrapper.innerHTML = `<div class="${bubbleStyle} rounded-2xl p-4 max-w-[85%] shadow-sm transition-colors border"><p class="${textStyle} text-xl font-bold leading-snug">${iconHtml}${text}</p></div>`;
+
+            wrapper.innerHTML = `<div class="${bubbleStyle} rounded-2xl p-4 max-w-[85%] shadow-sm transition-colors border"><p class="${textStyle} text-xl font-bold leading-snug">${text}</p></div>`;
             chatHistory.appendChild(wrapper); chatHistory.scrollTop = chatHistory.scrollHeight;
-            chatContextHistory.push({ role: sender, text: text });
+
+            if (text !== "Thinking...") {
+                chatContextHistory.push({ role: sender, text: text });
+            }
+        }
+
+        // 🚀 核心修改：去掉了“思考中”气泡里的小机器人图标
+        function showThinkingBubble() {
+            const wrapper = document.createElement('div');
+            wrapper.id = 'thinking-bubble';
+            wrapper.className = `flex flex-col mt-2 items-start`;
+            let currentTheme = document.getElementById('setting-theme').value;
+            let bubbleStyle = currentTheme === 'dark' ? 'bg-gray-800 border-gray-700 rounded-tl-none' : 'bg-blue-50 border-blue-100 rounded-tl-none';
+            let textStyle = currentTheme === 'dark' ? 'text-yellow-400' : 'text-gray-800';
+
+            wrapper.innerHTML = `<div class="${bubbleStyle} rounded-2xl p-4 max-w-[85%] shadow-sm transition-colors border"><p class="${textStyle} text-xl font-bold leading-snug"><span class="animate-pulse">Thinking...</span></p></div>`;
+            chatHistory.appendChild(wrapper);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        function removeThinkingBubble() {
+            const bubble = document.getElementById('thinking-bubble');
+            if (bubble) bubble.remove();
         }
 
         const typingArea = document.getElementById('typing-area'), keyboardIcon = document.getElementById('keyboard-icon'), keyboardInput = document.getElementById('keyboard-input');
@@ -286,94 +296,115 @@
                 keyboardIcon.classList.replace('fa-xmark', 'fa-keyboard');
             }
         }
-        function submitTypedCommand() { if (keyboardInput.value.trim()) { sendUserMessage(keyboardInput.value.trim()); keyboardInput.value = ''; toggleKeyboard(); } }
+        function submitTypedCommand() { if (keyboardInput.value.trim()) { submitTextCommand(keyboardInput.value.trim()); keyboardInput.value = ''; toggleKeyboard(); } }
 
-        // =====================================
-        // 🚀 核心修复：完善的 PTT 录音 (包含 onend 延迟发送)
-        // =====================================
+        function getRealLocation() {
+            return new Promise((resolve) => {
+                if (!navigator.geolocation) return resolve({ lat: 55.8715, lng: -4.2887 });
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+                    () => resolve({ lat: 55.8715, lng: -4.2887 }),
+                    { enableHighAccuracy: true, timeout: 5000 }
+                );
+            });
+        }
+
         const speakBtn = document.getElementById('speak-btn');
         const statusText = document.getElementById('status-text');
-        let recognition, finalTranscript = "", currentTranscript = "";
 
-        if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            recognition = new SpeechRecognition();
-            recognition.lang = 'en-GB';
-            recognition.interimResults = true;
-            recognition.continuous = true;
+        let mediaRecorder;
+        let audioChunks = [];
+        let audioMimeType = 'audio/webm';
 
-            recognition.onresult = function(event) {
-                let tempStr = "";
-                for (let i = event.resultIndex; i < event.results.length; ++i) {
-                    if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
-                    else tempStr += event.results[i][0].transcript;
-                }
-                currentTranscript = (finalTranscript + tempStr).trim();
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            if (MediaRecorder.isTypeSupported('audio/webm')) { audioMimeType = 'audio/webm'; }
+            else if (MediaRecorder.isTypeSupported('audio/mp4')) { audioMimeType = 'audio/mp4'; }
+            else { audioMimeType = ''; }
 
-                // 仅在非处理中状态更新文字
-                if(statusText.innerText !== "Processing...") {
-                    statusText.innerText = currentTranscript || "Listening...";
-                }
+            mediaRecorder = new MediaRecorder(stream, audioMimeType ? { mimeType: audioMimeType } : undefined);
+
+            mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+
+            mediaRecorder.onstop = () => {
+                const audioBlob = new Blob(audioChunks, { type: audioMimeType || 'audio/wav' });
+                const reader = new FileReader();
+                reader.readAsDataURL(audioBlob);
+                reader.onloadend = () => {
+                    const base64Audio = reader.result.split(',')[1];
+                    showThinkingBubble();
+                    sendDataToBackend({
+                        audio_base64: base64Audio,
+                        mime_type: audioMimeType || 'audio/wav'
+                    });
+                };
             };
-
-            recognition.onerror = function() {
-                statusText.innerText = "Hold to Speak";
-                speakBtn.classList.remove('recording');
-            };
-
-            // 语音引擎彻底结束解析后才发送，完美防截断
-            recognition.onend = function() {
-                speakBtn.classList.remove('recording');
-                if (currentTranscript && currentTranscript !== "Listening..." && currentTranscript !== "Hold to Speak" && currentTranscript !== "Processing...") {
-                    sendUserMessage(currentTranscript);
-                } else {
-                    statusText.innerText = "Hold to Speak";
-                }
-                currentTranscript = "";
-                finalTranscript = "";
-            };
-        }
-
-        speakBtn.addEventListener('pointerdown', (e) => {
-            e.preventDefault(); speakBtn.setPointerCapture(e.pointerId);
-            if(currentAudioPlayer) { currentAudioPlayer.pause(); currentAudioPlayer.currentTime = 0; }
-            finalTranscript = ""; currentTranscript = "";
-            speakBtn.classList.add('recording'); statusText.innerText = "Listening...";
-            if(navigator.vibrate) navigator.vibrate(50);
-            if(recognition) recognition.start();
+        }).catch(err => {
+            console.error("Mic access denied:", err);
+            statusText.innerText = "Mic Permission Denied";
         });
 
-        function stopRecording(e) {
+        function handleRecordStart(e) {
+            e.preventDefault();
+            if (!mediaRecorder || speakBtn.classList.contains('recording')) return;
+
+            speakBtn.setPointerCapture(e.pointerId);
+            if(currentAudioPlayer) { currentAudioPlayer.pause(); currentAudioPlayer.currentTime = 0; }
+
+            audioChunks = [];
+            speakBtn.classList.add('recording');
+            statusText.innerText = "Listening...";
+            if(navigator.vibrate) navigator.vibrate(50);
+
+            try { mediaRecorder.start(); } catch(err) { console.log(err); }
+        }
+
+        function handleRecordStop(e) {
+            e.preventDefault();
             speakBtn.releasePointerCapture(e.pointerId);
-            if(speakBtn.classList.contains('recording')) {
+            if(speakBtn.classList.contains('recording') && mediaRecorder.state === 'recording') {
                 speakBtn.classList.remove('recording');
-                statusText.innerText = "Processing..."; // 提示用户正在处理最后半句
-                if(recognition) recognition.stop();
+                statusText.innerText = "Processing Audio...";
+                mediaRecorder.stop();
             }
         }
-        speakBtn.addEventListener('pointerup', stopRecording);
-        speakBtn.addEventListener('pointercancel', stopRecording);
 
-        // =====================================
-        // API 通信
-        // =====================================
-        async function sendUserMessage(text) {
-            if(navigator.vibrate) navigator.vibrate(50);
+        speakBtn.addEventListener('pointerdown', handleRecordStart);
+        speakBtn.addEventListener('pointerup', handleRecordStop);
+        speakBtn.addEventListener('pointercancel', handleRecordStop);
+
+        async function submitTextCommand(text) {
             appendMessage('user', text);
-            statusText.innerText = "AI is thinking...";
+            statusText.innerText = "Processing...";
+            showThinkingBubble();
+            sendDataToBackend({ command: text });
+        }
+
+        async function sendDataToBackend(payload) {
+            if(navigator.vibrate) navigator.vibrate(50);
 
             try {
-                const lat = userLastLat; const lng = userLastLng;
+                const lat = userLastLat;
+                const lng = userLastLng;
                 map.setView([lat, lng], map.getZoom());
+
+                payload.history = chatContextHistory;
+                payload.lat = lat;
+                payload.lng = lng;
 
                 const response = await fetch('/api/navigate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ command: text, history: chatContextHistory, lat: lat, lng: lng })
+                    body: JSON.stringify(payload)
                 });
 
                 const data = await response.json();
+
+                removeThinkingBubble();
                 statusText.innerText = "Hold to Speak";
+
+                if (payload.audio_base64 && data.transcribed_text) {
+                    appendMessage('user', data.transcribed_text);
+                }
 
                 appendMessage('ai', data.reply);
                 playBackendAudio(data.audio);
@@ -399,8 +430,9 @@
                     refreshMap();
                 }
             } catch (error) {
+                removeThinkingBubble();
                 statusText.innerText = "Hold to Speak";
-                appendMessage('ai', "Sorry, network connection failed.");
+                appendMessage('ai', "Sorry, connection failed.");
             }
         }
     </script>
